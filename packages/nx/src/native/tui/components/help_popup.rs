@@ -191,7 +191,7 @@ impl HelpPopup {
                 "<tab>",
                 "Move focus between task list and output panes 1 and 2",
             ),
-            ("c", "Copy focused output to clipboard"),
+            ("c", "Copy selection (or full output) to clipboard"),
             (
                 "F10",
                 "Toggle mouse capture (off lets your terminal select cells natively)",

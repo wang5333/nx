@@ -58,6 +58,15 @@ impl TextSelection {
     }
 }
 
+/// Copy `text` to the system clipboard, returning whether it succeeded. Keeps
+/// the `Clipboard::new()` / `set_text` dance in one place so the selection and
+/// full-output copy paths stay in sync.
+fn copy_to_clipboard(text: &str) -> bool {
+    Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text))
+        .is_ok()
+}
+
 /// Configuration for terminal pane layout and display constants
 #[derive(Debug, Clone)]
 struct TerminalPaneConfig {
@@ -158,20 +167,27 @@ impl TerminalPaneData {
                     pty_mut.scroll_down(12);
                     return Ok(None);
                 }
-                // Handle 'c' for copying when not in interactive mode
+                // Handle 'c' for copying when not in interactive mode. Prefer an
+                // active selection; fall back to copying the whole output.
                 KeyCode::Char('c') if !self.is_interactive => {
-                    let status_message = if let Some(screen) = pty.get_screen() {
+                    let status_message = if let Some(sel) = self.selection.filter(|s| s.is_nonempty())
+                    {
+                        let (start, end) = sel.range();
+                        let text = pty.selected_text(start, end);
+                        if text.is_empty() {
+                            None
+                        } else if copy_to_clipboard(&text) {
+                            Some("Selection copied")
+                        } else {
+                            Some("Copy failed")
+                        }
+                    } else if let Some(screen) = pty.get_screen() {
                         // Unformatted output (no ANSI escape codes)
                         let output = screen.all_contents();
-                        match Clipboard::new() {
-                            Ok(mut clipboard) => {
-                                if clipboard.set_text(output).is_ok() {
-                                    Some("Output copied")
-                                } else {
-                                    Some("Copy failed")
-                                }
-                            }
-                            Err(_) => Some("Copy failed"),
+                        if copy_to_clipboard(&output) {
+                            Some("Output copied")
+                        } else {
+                            Some("Copy failed")
                         }
                     } else {
                         None
@@ -384,15 +400,10 @@ impl TerminalPaneData {
         if text.is_empty() {
             return;
         }
-        let msg = match Clipboard::new() {
-            Ok(mut clipboard) => {
-                if clipboard.set_text(text).is_ok() {
-                    "Selection copied"
-                } else {
-                    "Copy failed"
-                }
-            }
-            Err(_) => "Copy failed",
+        let msg = if copy_to_clipboard(&text) {
+            "Selection copied"
+        } else {
+            "Copy failed"
         };
         self.status_message = Some((msg.to_owned(), Instant::now()));
     }
