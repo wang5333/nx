@@ -141,6 +141,9 @@ pub struct App {
     /// A left-press over the task list whose action (select row / inline / cloud
     /// link) is deferred to release, so a drag becomes a text selection instead.
     pending_list_click: Option<(u16, u16, bool)>,
+    /// A left-press on a dependency-view row whose navigation `(pane_idx, task)`
+    /// is deferred to release, so a drag becomes a text selection instead.
+    pending_dep_nav: Option<(usize, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -539,6 +542,7 @@ impl App {
             region_selection: None,
             region_snapshot: None,
             pending_list_click: None,
+            pending_dep_nav: None,
             // Restore batch states from TuiState (mode switching persistence)
             batch_states: batch_metadata
                 .iter()
@@ -2002,12 +2006,11 @@ impl App {
     /// Pin the selected task to a pane. If the task is already pinned to the other
     /// pane, it moves it. Never unpins, never focuses. Used by init and as a
     /// building block for display_and_focus.
-    /// If `pane_idx` is currently rendering a dependency view, resolve a click at
-    /// `(col, row)` to the dependency task under the cursor. Returns `None` when
-    /// the pane isn't showing a dependency view or the click missed every row.
-    fn dependency_view_click_target(&self, pane_idx: usize, col: u16, row: u16) -> Option<String> {
-        // A pane only renders a dependency view for a pending/skipped task, so
-        // mirror that condition before consulting the captured click map.
+    /// The dependency-view state for `pane_idx`, but only when the pane is
+    /// actually rendering a dependency view (a pending/skipped task). A pane only
+    /// shows the dependency view under that condition, so mirror it before
+    /// trusting the captured render data.
+    fn active_dependency_view(&self, pane_idx: usize) -> Option<&DependencyViewState> {
         let pane_sel = if self.spacebar_mode {
             self.selection_manager.lock().get_selection().cloned()
         } else {
@@ -2022,9 +2025,20 @@ impl App {
         if !matches!(status, TaskStatus::NotStarted | TaskStatus::Skipped) {
             return None;
         }
-        self.dependency_view_states[pane_idx]
-            .as_ref()?
-            .handle_click(col, row)
+        self.dependency_view_states[pane_idx].as_ref()
+    }
+
+    /// If `pane_idx` is currently rendering a dependency view, resolve a click at
+    /// `(col, row)` to the dependency task under the cursor. Returns `None` when
+    /// the pane isn't showing a dependency view or the click missed every row.
+    fn dependency_view_click_target(&self, pane_idx: usize, col: u16, row: u16) -> Option<String> {
+        self.active_dependency_view(pane_idx)?.handle_click(col, row)
+    }
+
+    /// The selectable text region of `pane_idx`'s dependency view, used to bound a
+    /// drag-based text selection. `None` when the pane isn't showing one.
+    fn dependency_view_selection_area(&self, pane_idx: usize) -> Option<Rect> {
+        self.active_dependency_view(pane_idx)?.selection_area
     }
 
     /// Select `task_name`, pin it to `pane_idx`, and focus that pane — used to
@@ -2279,16 +2293,29 @@ impl App {
         // clicks; the matched region re-arms whichever it needs.
         self.region_selection = None;
         self.pending_list_click = None;
+        self.pending_dep_nav = None;
 
         match self.region_at(col, row) {
             Some(MouseRegionKind::Pane(pane_idx)) => {
                 // Focus the clicked pane; double-click drops to inline (NXC-3942).
                 self.update_focus(Focus::MultipleOutput(pane_idx));
                 self.terminal_pane_data[pane_idx].clear_selection();
-                // When the pane shows a dependency view, a click on a dependency
-                // row navigates to that task instead of selecting text.
-                if let Some(dep_task) = self.dependency_view_click_target(pane_idx, col, row) {
-                    self.navigate_to_task_in_pane(&dep_task, pane_idx);
+                // A dependency-view pane behaves like the task list: a plain click
+                // navigates to the dependency, a click+drag selects text. Defer the
+                // navigation to release and arm a region selection over its text
+                // area so a drag highlights instead of navigating.
+                if let Some(area) = self.dependency_view_selection_area(pane_idx) {
+                    self.pending_dep_nav = self
+                        .dependency_view_click_target(pane_idx, col, row)
+                        .map(|task| (pane_idx, task));
+                    if point_in_rect(col, row, area) {
+                        self.region_selection = Some(RegionSelection {
+                            anchor: (col, row),
+                            cursor: (col, row),
+                            area,
+                            dragging: true,
+                        });
+                    }
                     return;
                 }
                 if is_double {
@@ -2362,6 +2389,7 @@ impl App {
             if self.terminal_pane_data[pane_idx].finish_selection() {
                 self.terminal_pane_data[pane_idx].copy_selection();
             }
+            self.pending_dep_nav = None;
             return;
         }
 
@@ -2370,13 +2398,21 @@ impl App {
             .map(|s| s.is_nonempty())
             .unwrap_or(false);
         if dragged {
-            // A real drag over the task list: copy, keep the deferred click from
-            // firing, and leave the highlight up.
+            // A real drag (task list or dependency view): copy, suppress any
+            // deferred click, and leave the highlight up.
             self.finish_region_selection();
             self.pending_list_click = None;
+            self.pending_dep_nav = None;
+            return;
+        }
+
+        // A plain click: drop the empty (armed) selection and run the deferred
+        // action for whichever region was pressed.
+        self.region_selection = None;
+        if let Some((pane_idx, task)) = self.pending_dep_nav.take() {
+            self.pending_list_click = None;
+            self.navigate_to_task_in_pane(&task, pane_idx);
         } else if let Some((col, row, is_double)) = self.pending_list_click.take() {
-            // A plain click: drop the empty selection and run the row action.
-            self.region_selection = None;
             self.perform_task_list_click(col, row, is_double);
         }
     }

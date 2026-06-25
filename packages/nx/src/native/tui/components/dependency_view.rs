@@ -32,6 +32,9 @@ pub struct DependencyViewState {
     pub dep_row_hits: Vec<(u16, String)>,
     /// Horizontal extent `[x0, x1)` of the dependency rows, for click hit-testing.
     pub dep_row_x_range: (u16, u16),
+    /// Inner text region from the last render, used to bound a drag-based text
+    /// selection over the dependency view (mirrors the task list).
+    pub selection_area: Option<ratatui::layout::Rect>,
 }
 
 impl DependencyViewState {
@@ -72,6 +75,7 @@ impl DependencyViewState {
             pane_area,
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
+            selection_area: None,
         }
     }
 
@@ -585,6 +589,9 @@ impl<'a> StatefulWidget for DependencyView<'a> {
             .padding(Padding::new(2, 2, 1, 1));
 
         let inner_area = block.inner(area);
+        // Record the inner text region so the App can bound a drag-based text
+        // selection over the dependency view.
+        state.selection_area = Some(inner_area);
         block.render(area, buf);
 
         // Show different content based on task status
@@ -661,6 +668,7 @@ mod tests {
             pane_area: area,
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
+            selection_area: None,
         };
 
         let view = DependencyView::new(&status_map, &task_graph);
@@ -679,6 +687,11 @@ mod tests {
         assert_eq!(state.handle_click(5, 7), None);
         // Clicks outside the dependency rows' x-range miss.
         assert_eq!(state.handle_click(200, 4), None);
+
+        // The inner text region is recorded for drag-based selection and spans
+        // the rendered dependency rows.
+        let sel = state.selection_area.expect("selection area recorded");
+        assert!(sel.y <= 4 && sel.y + sel.height > 6);
     }
 
     #[test]
@@ -708,6 +721,7 @@ mod tests {
             pane_area: area,
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
+            selection_area: None,
         };
 
         let view = DependencyView::new(&status_map, &task_graph);
