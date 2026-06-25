@@ -833,18 +833,27 @@ impl<'a> StatefulWidget for TerminalPane<'a> {
 
         if let Some(pty_data) = &self.pty_data {
             if let Some(pty) = &pty_data.pty {
-                if let Some(screen) = pty.get_screen() {
-                    let viewport_height = inner_area.height;
+                // Read every value that needs the parser lock BEFORE acquiring the
+                // `screen` read guard below. parking_lot's RwLock is non-reentrant
+                // and writer-preferring: a blocking `read()` taken while `screen`
+                // is still held deadlocks the render thread against the PTY's
+                // output-writer thread the moment that thread has a `write()`
+                // queued. That is what froze the entire TUI when selecting text in
+                // a pane that was still producing output.
+                let viewport_height = inner_area.height;
+                let current_scroll = pty.get_scroll_offset();
+                // Calculate content based on expected dimensions, not current PTY
+                // dimensions. This prevents scrollbar flash when the PTY hasn't
+                // been resized yet.
+                let total_content_rows =
+                    self.calculate_content_rows_for_viewport(pty, viewport_height);
+                // Absolute content-row count used to map the selection overlay,
+                // matching `content_coords_at`'s basis.
+                let selection_content_rows = pty.get_total_content_rows();
 
+                if let Some(screen) = pty.get_screen() {
                     // Cache expected viewport height for consistent calculations
                     state.expected_viewport_height = Some(viewport_height);
-
-                    let current_scroll = pty.get_scroll_offset();
-
-                    // Calculate content based on expected dimensions, not current PTY dimensions
-                    // This prevents scrollbar flash when PTY hasn't been resized yet
-                    let total_content_rows =
-                        self.calculate_content_rows_for_viewport(pty, viewport_height);
                     let scrollable_rows =
                         total_content_rows.saturating_sub(viewport_height as usize);
 
@@ -873,8 +882,7 @@ impl<'a> StatefulWidget for TerminalPane<'a> {
                     // after it has rendered. Map each visible cell to its content
                     // row and test it against the selection.
                     if let Some(selection) = pty_data.selection {
-                        let top = pty
-                            .get_total_content_rows()
+                        let top = selection_content_rows
                             .saturating_sub(inner_area.height as usize)
                             .saturating_sub(current_scroll);
                         for sy in 0..inner_area.height {
