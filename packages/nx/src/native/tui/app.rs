@@ -2002,6 +2002,39 @@ impl App {
     /// Pin the selected task to a pane. If the task is already pinned to the other
     /// pane, it moves it. Never unpins, never focuses. Used by init and as a
     /// building block for display_and_focus.
+    /// If `pane_idx` is currently rendering a dependency view, resolve a click at
+    /// `(col, row)` to the dependency task under the cursor. Returns `None` when
+    /// the pane isn't showing a dependency view or the click missed every row.
+    fn dependency_view_click_target(&self, pane_idx: usize, col: u16, row: u16) -> Option<String> {
+        // A pane only renders a dependency view for a pending/skipped task, so
+        // mirror that condition before consulting the captured click map.
+        let pane_sel = if self.spacebar_mode {
+            self.selection_manager.lock().get_selection().cloned()
+        } else {
+            self.pane_tasks[pane_idx].clone()
+        };
+        let SelectionEntry::Task(task_name) = pane_sel? else {
+            return None;
+        };
+        let status = self
+            .get_task_status(&task_name)
+            .unwrap_or(TaskStatus::NotStarted);
+        if !matches!(status, TaskStatus::NotStarted | TaskStatus::Skipped) {
+            return None;
+        }
+        self.dependency_view_states[pane_idx]
+            .as_ref()?
+            .handle_click(col, row)
+    }
+
+    /// Select `task_name`, pin it to `pane_idx`, and focus that pane — used to
+    /// navigate from a dependency view to one of the dependencies it lists.
+    fn navigate_to_task_in_pane(&mut self, task_name: &str, pane_idx: usize) {
+        self.selection_manager.lock().select_task(task_name);
+        self.assign_current_task_to_pane(pane_idx);
+        self.update_focus(Focus::MultipleOutput(pane_idx));
+    }
+
     fn assign_current_task_to_pane(&mut self, pane_idx: usize) -> Option<()> {
         let selection = self.selection_manager.lock().get_selection().cloned()?;
 
@@ -2252,6 +2285,12 @@ impl App {
                 // Focus the clicked pane; double-click drops to inline (NXC-3942).
                 self.update_focus(Focus::MultipleOutput(pane_idx));
                 self.terminal_pane_data[pane_idx].clear_selection();
+                // When the pane shows a dependency view, a click on a dependency
+                // row navigates to that task instead of selecting text.
+                if let Some(dep_task) = self.dependency_view_click_target(pane_idx, col, row) {
+                    self.navigate_to_task_in_pane(&dep_task, pane_idx);
+                    return;
+                }
                 if is_double {
                     self.dispatch_action(Action::SwitchMode(TuiMode::Inline));
                     return;
