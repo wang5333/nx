@@ -271,8 +271,9 @@ pub struct TasksList {
 pub enum TaskListClick {
     /// A task/batch row was selected.
     Select,
-    /// A task row was double-clicked — enter the inline view for it.
-    EnterInline,
+    /// A task/batch row was double-clicked — open and focus it in the main
+    /// terminal pane area (the same as pressing Enter on the row).
+    OpenInPane,
     /// The cloud link was clicked — open this URL.
     OpenLink(String),
 }
@@ -1851,8 +1852,9 @@ impl TasksList {
     /// The cloud link is checked first; otherwise the row is mapped to a viewport
     /// entry (rows begin `TABLE_HEADER_OVERHEAD_ROWS` below the table top and are
     /// one entry tall). A task/batch row updates the selection and returns
-    /// `Select`, or `EnterInline` on a double-click. Returns `None` when the
-    /// click doesn't land on anything actionable (header, blank row, gap).
+    /// `Select`, or `OpenInPane` on a double-click; a single click on a batch row
+    /// also toggles its expansion. Returns `None` when the click doesn't land on
+    /// anything actionable (header, blank row, gap).
     pub fn handle_click(&mut self, col: u16, row: u16, is_double: bool) -> Option<TaskListClick> {
         // Cloud link takes priority over the rows around it.
         if let Some((rect, url)) = &self.cloud_link_hit
@@ -1885,14 +1887,30 @@ impl TasksList {
         }?;
 
         match &entry {
-            SelectionEntry::Task(task_id) => self.selection_manager.lock().select_task(task_id),
+            SelectionEntry::Task(task_id) => {
+                self.selection_manager.lock().select_task(task_id);
+            }
             SelectionEntry::BatchGroup(batch_id) => {
-                self.selection_manager.lock().select_batch_group(batch_id)
+                self.selection_manager.lock().select_batch_group(batch_id);
+                // A single click on a batch row toggles its expansion so the
+                // mouse can open/close batches like the ←/→ keys do. (The first
+                // click of a double-click toggles; the second opens it in a pane.)
+                if !is_double {
+                    let expanded = self
+                        .get_batch_group_by_id(batch_id)
+                        .map(|batch| batch.is_expanded)
+                        .unwrap_or(false);
+                    if expanded {
+                        self.collapse_batch(batch_id);
+                    } else {
+                        self.expand_batch(batch_id);
+                    }
+                }
             }
         }
 
         if is_double {
-            Some(TaskListClick::EnterInline)
+            Some(TaskListClick::OpenInPane)
         } else {
             Some(TaskListClick::Select)
         }

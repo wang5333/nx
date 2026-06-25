@@ -2342,8 +2342,8 @@ impl App {
         }
     }
 
-    /// Run the deferred task-list click: select the row, drop into inline on a
-    /// double-click, or open the cloud link.
+    /// Run the deferred task-list click: select the row, open it in the main
+    /// terminal pane on a double-click, or open the cloud link.
     fn perform_task_list_click(&mut self, col: u16, row: u16, is_double: bool) {
         let result = self
             .components
@@ -2351,11 +2351,12 @@ impl App {
             .find_map(|c| c.as_any_mut().downcast_mut::<TasksList>())
             .map(|tl| tl.handle_click(col, row, is_double));
         match result.flatten() {
-            // Selecting a task focuses the list (NXC-3941); double-click a
-            // selected task drops to inline (NXC-3943).
+            // Selecting a task focuses the list (NXC-3941); double-click opens and
+            // focuses the task in the main terminal pane (same as pressing Enter).
+            // Inline mode is reserved for double-clicking a pane (NXC-3943).
             Some(TaskListClick::Select) => self.update_focus(Focus::TaskList),
-            Some(TaskListClick::EnterInline) => {
-                self.dispatch_action(Action::SwitchMode(TuiMode::Inline))
+            Some(TaskListClick::OpenInPane) => {
+                self.display_and_focus_current_task_in_terminal_pane(false)
             }
             Some(TaskListClick::OpenLink(url)) => open_url(&url),
             None => {}
