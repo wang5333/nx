@@ -12,9 +12,10 @@ import {
   updateTsConfigsToJs,
 } from '@nx/devkit';
 import { configurationGenerator } from '@nx/jest';
-import { initGenerator as jsInitGenerator, tsConfigBaseOptions } from '@nx/js';
+import { initGenerator as jsInitGenerator } from '@nx/js';
 import {
   addProjectToTsSolutionWorkspace,
+  getTsConfigBaseOptions,
   shouldConfigureTsSolutionSetup,
   updateTsconfigFiles,
   sortPackageJsonFields,
@@ -44,7 +45,7 @@ function updateTsConfigOptions(tree: Tree, options: NormalizedSchema) {
     if (options.rootProject) {
       return {
         compilerOptions: {
-          ...tsConfigBaseOptions,
+          ...getTsConfigBaseOptions(tree),
           ...json.compilerOptions,
           esModuleInterop: true,
         },
@@ -142,9 +143,14 @@ export async function applicationGeneratorInternal(tree: Tree, schema: Schema) {
     });
     tasks.push(webpackInitTask);
     if (!options.skipPackageJson) {
-      const { ensureDependencies } = await import(
-        '@nx/webpack/src/utils/ensure-dependencies'
-      );
+      // Use CommonJS `require` rather than a dynamic ESM `import`:
+      // `ensurePackage` makes the on-demand-installed package available via
+      // `Module._initPaths`, which `require()` honors but ESM resolution does
+      // not. Under nodenext, a dynamic `import()` is preserved as a true ESM
+      // dynamic import, so it can't see the temp install.
+      const {
+        ensureDependencies,
+      }: typeof import('@nx/webpack/internal') = require('@nx/webpack/internal');
       tasks.push(
         ensureDependencies(tree, {
           uiFramework: options.isNest ? 'none' : 'react',
