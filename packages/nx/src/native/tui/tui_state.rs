@@ -83,6 +83,9 @@ pub struct TuiState {
 
     // === Cloud Message ===
     cloud_message: Option<String>,
+    /// Structured Nx Cloud link (display label, href URL), shown as a clickable
+    /// label in place of the raw cloud message when set.
+    cloud_link: Option<(String, String)>,
 
     // === UI State (for mode switching persistence) ===
     /// Tasks assigned to terminal panes [pane0, pane1]
@@ -149,6 +152,7 @@ impl TuiState {
             is_forced_shutdown: false,
             user_has_interacted: false,
             cloud_message: None,
+            cloud_link: None,
             ui_pane_tasks: [None, None],
             ui_spacebar_mode: false,
             ui_focused_pane: None,
@@ -475,6 +479,16 @@ impl TuiState {
     /// Get the cloud message (if any)
     pub fn get_cloud_message(&self) -> Option<&str> {
         self.cloud_message.as_deref()
+    }
+
+    /// Set the structured cloud link (display label, href URL).
+    pub fn set_cloud_link(&mut self, link: Option<(String, String)>) {
+        self.cloud_link = link;
+    }
+
+    /// Get the structured cloud link (if any).
+    pub fn get_cloud_link(&self) -> Option<&(String, String)> {
+        self.cloud_link.as_ref()
     }
 
     // === UI State Methods (for mode switching persistence) ===

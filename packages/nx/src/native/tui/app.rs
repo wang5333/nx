@@ -1431,6 +1431,15 @@ impl App {
                 tui.draw(|f| {
                     let area = f.area();
 
+                    // Clear every component's link registry before drawing. Each
+                    // repopulates its links as it renders, so a component that
+                    // isn't drawn this frame leaves no stale clickable regions.
+                    for component in self.components.iter_mut() {
+                        if let Some(registry) = component.link_registry_mut() {
+                            registry.clear();
+                        }
+                    }
+
                     // Cache the frame area if it's never been set before (will be updated in subsequent resize events if necessary)
                     if self.frame_area.is_none() {
                         self.frame_area = Some(area);
@@ -1736,6 +1745,16 @@ impl App {
         }
     }
 
+    pub fn set_tui_cloud_link(&mut self, label: String, url: String) {
+        // Store in state (for mode switching persistence)
+        self.core
+            .state()
+            .lock()
+            .set_cloud_link(Some((label.clone(), url.clone())));
+        // Dispatch to TasksList component for UI rendering
+        self.dispatch_action(Action::UpdateCloudLink(label, url));
+    }
+
     /// Dispatches an action to the action tx for other components to handle however they see fit
     fn dispatch_action(&self, action: Action) {
         self.core.dispatch_action(action);
@@ -2032,7 +2051,8 @@ impl App {
     /// `(col, row)` to the dependency task under the cursor. Returns `None` when
     /// the pane isn't showing a dependency view or the click missed every row.
     fn dependency_view_click_target(&self, pane_idx: usize, col: u16, row: u16) -> Option<String> {
-        self.active_dependency_view(pane_idx)?.handle_click(col, row)
+        self.active_dependency_view(pane_idx)?
+            .handle_click(col, row)
     }
 
     /// The selectable text region of `pane_idx`'s dependency view, used to bound a
@@ -2207,7 +2227,7 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => self.handle_left_press(col, row),
             MouseEventKind::Drag(MouseButton::Left) => self.handle_left_drag(col, row),
-            MouseEventKind::Up(MouseButton::Left) => self.handle_left_release(),
+            MouseEventKind::Up(MouseButton::Left) => self.handle_left_release(col, row),
             _ => {}
         }
     }
@@ -2384,7 +2404,7 @@ impl App {
 
     /// Finish a left-drag. A pane or task-list drag copies the selected text; a
     /// task-list press that never moved performs the deferred click instead.
-    fn handle_left_release(&mut self) {
+    fn handle_left_release(&mut self, col: u16, row: u16) {
         if let Some(pane_idx) = self.selecting_pane.take() {
             if self.terminal_pane_data[pane_idx].finish_selection() {
                 self.terminal_pane_data[pane_idx].copy_selection();
@@ -2406,9 +2426,20 @@ impl App {
             return;
         }
 
-        // A plain click: drop the empty (armed) selection and run the deferred
-        // action for whichever region was pressed.
+        // A plain click: drop the empty (armed) selection.
         self.region_selection = None;
+
+        // An external link takes priority over row navigation/selection. This is
+        // only reached on the non-modal path (a modal short-circuits in
+        // `handle_mouse_event`), so links under a modal can't be clicked.
+        if let Some(href) = self.link_at(col, row) {
+            self.pending_list_click = None;
+            self.pending_dep_nav = None;
+            open_url(&href);
+            return;
+        }
+
+        // Run the deferred action for whichever region was pressed.
         if let Some((pane_idx, task)) = self.pending_dep_nav.take() {
             self.pending_list_click = None;
             self.navigate_to_task_in_pane(&task, pane_idx);
@@ -2433,9 +2464,19 @@ impl App {
             Some(TaskListClick::OpenInPane) => {
                 self.display_and_focus_current_task_in_terminal_pane(false)
             }
-            Some(TaskListClick::OpenLink(url)) => open_url(&url),
             None => {}
         }
+    }
+
+    /// The external link at `(col, row)`, across every non-modal component that
+    /// rendered one this frame. Registries are cleared at the start of each draw
+    /// pass, so a component that isn't drawn holds no stale links.
+    fn link_at(&self, col: u16, row: u16) -> Option<String> {
+        self.components
+            .iter()
+            .filter_map(|c| c.link_registry())
+            .find_map(|registry| registry.hit_test(col, row))
+            .map(str::to_string)
     }
 
     /// The task list's text region (excluding the scrollbar), recorded last
@@ -2508,6 +2549,31 @@ impl App {
         }
     }
 
+    /// The external link at `(col, row)` belonging to the active modal, if any.
+    /// Scoped to the modal so a click can't fall through to a link on the layer
+    /// underneath (and so the modal's own links still work).
+    fn active_modal_link_at(&self, col: u16, row: u16) -> Option<String> {
+        let registry = match self.focus {
+            Focus::HelpPopup => self
+                .components
+                .iter()
+                .find_map(|c| c.as_any().downcast_ref::<HelpPopup>())
+                .and_then(|p| p.link_registry()),
+            Focus::CountdownPopup => self
+                .components
+                .iter()
+                .find_map(|c| c.as_any().downcast_ref::<CountdownPopup>())
+                .and_then(|p| p.link_registry()),
+            Focus::HintPopup => self
+                .components
+                .iter()
+                .find_map(|c| c.as_any().downcast_ref::<HintPopup>())
+                .and_then(|p| p.link_registry()),
+            _ => None,
+        }?;
+        registry.hit_test(col, row).map(str::to_string)
+    }
+
     /// Route a mouse event to the focused popup: scroll its content, dismiss it
     /// on a click outside, open a clicked link, or drive a text selection.
     fn handle_modal_mouse(&mut self, mouse: MouseEvent) {
@@ -2535,8 +2601,13 @@ impl App {
                     return;
                 }
                 // A click on a link opens it instead of starting a selection.
-                if let Some(url) = self.region_url_at(col, row) {
-                    open_url(&url);
+                // Curated `Link`s (friendly display text) take priority over the
+                // raw buffer-scan fallback for literal URLs in free-form text.
+                if let Some(href) = self
+                    .active_modal_link_at(col, row)
+                    .or_else(|| self.region_url_at(col, row))
+                {
+                    open_url(&href);
                     return;
                 }
                 // Only begin a selection within the text area, so dragging over
@@ -3590,6 +3661,17 @@ impl TuiApp for App {
     fn set_batch_status(&mut self, batch_id: String, status: BatchStatus) {
         App::set_batch_status(self, batch_id, status);
     }
+
+    /// Override the trait default (which only stores in state) so the napi
+    /// `&mut dyn TuiApp` call reaches the inherent method that also dispatches
+    /// `Action::UpdateCloudMessage` to the rendered TasksList.
+    fn set_cloud_message(&mut self, message: Option<String>) {
+        App::set_cloud_message(self, message);
+    }
+
+    fn set_tui_cloud_link(&mut self, label: String, url: String) {
+        App::set_tui_cloud_link(self, label, url);
+    }
 }
 
 #[cfg(test)]
@@ -3896,7 +3978,7 @@ mod tests {
         app.pending_list_click = Some((0, 0, false));
         // No snapshot set, so finish copies nothing (and won't touch the real
         // clipboard) but still exercises the drag branch.
-        app.handle_left_release();
+        app.handle_left_release(9, 0);
         assert!(
             app.pending_list_click.is_none(),
             "a drag must consume the deferred click so the row action doesn't fire"
@@ -3919,7 +4001,7 @@ mod tests {
             dragging: true,
         });
         app.pending_list_click = Some((2, 2, false));
-        app.handle_left_release();
+        app.handle_left_release(2, 2);
         assert!(
             app.region_selection.is_none(),
             "an empty selection is dropped so it doesn't linger as a highlight"

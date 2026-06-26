@@ -717,6 +717,15 @@ impl AppLifeCycle {
         self.with_app(|app| app.set_batch_status(batch_id, status));
         Ok(())
     }
+
+    /// Set a clickable Nx Cloud link in the TUI: `label` is the text shown,
+    /// `url` is opened when it's clicked. This is a `LifeCycle` method so the Nx
+    /// Cloud client can call it via the lifecycle it already receives.
+    #[napi]
+    pub fn set_tui_cloud_link(&self, label: String, url: String) -> napi::Result<()> {
+        self.with_app(|app| app.set_tui_cloud_link(label, url));
+        Ok(())
+    }
 }
 
 #[napi]
