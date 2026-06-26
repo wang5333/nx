@@ -170,28 +170,28 @@ impl TerminalPaneData {
                 // Handle 'c' for copying when not in interactive mode. Prefer an
                 // active selection; fall back to copying the whole output.
                 KeyCode::Char('c') if !self.is_interactive => {
-                    let status_message = if let Some(sel) = self.selection.filter(|s| s.is_nonempty())
-                    {
-                        let (start, end) = sel.range();
-                        let text = pty.selected_text(start, end);
-                        if text.is_empty() {
+                    let status_message =
+                        if let Some(sel) = self.selection.filter(|s| s.is_nonempty()) {
+                            let (start, end) = sel.range();
+                            let text = pty.selected_text(start, end);
+                            if text.is_empty() {
+                                None
+                            } else if copy_to_clipboard(&text) {
+                                Some("Selection copied")
+                            } else {
+                                Some("Copy failed")
+                            }
+                        } else if let Some(screen) = pty.get_screen() {
+                            // Unformatted output (no ANSI escape codes)
+                            let output = screen.all_contents();
+                            if copy_to_clipboard(&output) {
+                                Some("Output copied")
+                            } else {
+                                Some("Copy failed")
+                            }
+                        } else {
                             None
-                        } else if copy_to_clipboard(&text) {
-                            Some("Selection copied")
-                        } else {
-                            Some("Copy failed")
-                        }
-                    } else if let Some(screen) = pty.get_screen() {
-                        // Unformatted output (no ANSI escape codes)
-                        let output = screen.all_contents();
-                        if copy_to_clipboard(&output) {
-                            Some("Output copied")
-                        } else {
-                            Some("Copy failed")
-                        }
-                    } else {
-                        None
-                    };
+                        };
                     // Set status message outside the pty borrow
                     if let Some(msg) = status_message {
                         self.status_message = Some((msg.to_owned(), Instant::now()));
