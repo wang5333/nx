@@ -1837,7 +1837,7 @@ impl App {
         }
     }
 
-    pub fn set_tui_cloud_link(&mut self, label: String, url: String) {
+    pub fn set_cloud_link(&mut self, label: String, url: String) {
         // Store in state (for mode switching persistence)
         self.core
             .state()
@@ -3803,8 +3803,8 @@ impl TuiApp for App {
         App::set_cloud_message(self, message);
     }
 
-    fn set_tui_cloud_link(&mut self, label: String, url: String) {
-        App::set_tui_cloud_link(self, label, url);
+    fn set_cloud_link(&mut self, label: String, url: String) {
+        App::set_cloud_link(self, label, url);
     }
 }
 

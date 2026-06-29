@@ -767,8 +767,8 @@ impl AppLifeCycle {
     /// `url` is opened when it's clicked. This is a `LifeCycle` method so the Nx
     /// Cloud client can call it via the lifecycle it already receives.
     #[napi]
-    pub fn set_tui_cloud_link(&self, label: String, url: String) -> napi::Result<()> {
-        self.with_app(|app| app.set_tui_cloud_link(label, url));
+    pub fn set_cloud_link(&self, label: String, url: String) -> napi::Result<()> {
+        self.with_app(|app| app.set_cloud_link(label, url));
         Ok(())
     }
 }

@@ -397,7 +397,7 @@ pub trait TuiApp: Send {
     /// Default implementation stores the link directly in TuiState.
     /// Mode-specific implementations override this to also dispatch a UI action
     /// so the rendered TasksList picks the link up.
-    fn set_tui_cloud_link(&mut self, label: String, url: String) {
+    fn set_cloud_link(&mut self, label: String, url: String) {
         self.state().lock().set_cloud_link(Some((label, url)));
     }
 

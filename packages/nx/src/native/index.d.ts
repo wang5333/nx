@@ -52,7 +52,7 @@ export declare class AppLifeCycle {
    * `url` is opened when it's clicked. This is a `LifeCycle` method so the Nx
    * Cloud client can call it via the lifecycle it already receives.
    */
-  setTuiCloudLink(label: string, url: string): void
+  setCloudLink(label: string, url: string): void
 }
 
 export declare class ChildProcess {
